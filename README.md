@@ -61,6 +61,66 @@ Examples and notebook tutorials are located at [Project-MONAI/tutorials](https:/
 
 Technical documentation is available at [monai.readthedocs.io](https://monai.readthedocs.io).
 
+## Quick Example: 3D Segmentation with UNet
+
+The snippet below shows a minimal end-to-end use of MONAI for 3D medical image segmentation:
+building a `UNet`, running one training step with `DiceLoss`, and predicting a full volume
+with `sliding_window_inference`. Random tensors are used in place of real data, so it runs
+right after `pip install monai` without downloading any dataset.
+
+```python
+import torch
+from monai.networks.nets import UNet
+from monai.losses import DiceLoss
+from monai.inferers import sliding_window_inference
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# 3D UNet: 1 input channel (e.g. a CT scan), 2 output classes (background / organ)
+model = UNet(
+    spatial_dims=3,
+    in_channels=1,
+    out_channels=2,
+    channels=(16, 32, 64, 128, 256),
+    strides=(2, 2, 2, 2),
+    num_res_units=2,
+).to(device)
+
+loss_fn = DiceLoss(to_onehot_y=True, softmax=True)
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+
+# One training step on a random batch with shape (batch, channel, H, W, D)
+image = torch.rand(2, 1, 96, 96, 96, device=device)
+label = torch.randint(0, 2, (2, 1, 96, 96, 96), device=device)
+
+model.train()
+optimizer.zero_grad()
+loss = loss_fn(model(image), label)
+loss.backward()
+optimizer.step()
+print(f"training loss: {loss.item():.4f}")
+
+# Inference on a larger volume using a sliding window of 96x96x96 patches
+model.eval()
+with torch.no_grad():
+    volume = torch.rand(1, 1, 160, 160, 128, device=device)
+    logits = sliding_window_inference(volume, roi_size=(96, 96, 96), sw_batch_size=4, predictor=model)
+    mask = logits.argmax(dim=1)
+
+print(f"logits shape: {tuple(logits.shape)}")  # (1, 2, 160, 160, 128)
+print(f"mask shape:   {tuple(mask.shape)}")    # (1, 160, 160, 128)
+```
+
+Notes:
+
+- Inputs follow the PyTorch channel-first layout: `(batch, channel, H, W)` for 2D and `(batch, channel, H, W, D)` for 3D.
+- With `N` stride-2 layers, each spatial dimension of the network input should be a multiple of `2**N`
+  (16 in this example, so 96 works). `sliding_window_inference` lets you predict volumes of any size,
+  because the network only ever sees `roi_size` patches.
+- Set `spatial_dims=2` and use 2D tensors to segment 2D images (e.g. pathology patches or X-rays).
+- For real data, combine this with MONAI transforms such as `LoadImaged`, `ScaleIntensityd` and
+  `RandCropByPosNegLabeld`; complete pipelines are in [Project-MONAI/tutorials](https://github.com/Project-MONAI/tutorials).
+
 ## Docker
 
 The MONAI Docker image is available from [Dockerhub](https://hub.docker.com/r/projectmonai/monai),
